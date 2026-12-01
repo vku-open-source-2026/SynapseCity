@@ -21,5 +21,11 @@ export default defineConfig([
       ecmaVersion: 2020,
       globals: globals.browser,
     },
+    rules: {
+      // TanStack Router route files export the generated `Route` object next
+      // to their page component; that is the supported file layout, not an
+      // accidental component export.
+      'react-refresh/only-export-components': ['error', { allowExportNames: ['Route'] }],
+    },
   },
 ])
