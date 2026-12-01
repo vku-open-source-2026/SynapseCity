@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
+/* eslint-disable react-refresh/only-export-components -- TanStack Router route files export Route next to the page component. */
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { useState, useEffect } from 'react';
 import { publicApi, type PublicAssetInfo } from '../../api/public';
