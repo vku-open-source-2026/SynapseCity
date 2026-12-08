@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
 
+const isBrowser = typeof document !== 'undefined';
+
 export const DEFAULT_API_BASE = 'https://synapsecity.sbs/v1';
 
 function normalizeBase(value: string): string {
@@ -50,6 +52,9 @@ function asRecord(value: unknown): Record<string, unknown> | null {
 }
 
 export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  if (isBrowser && options.method && options.method !== 'GET') {
+    throw new ApiError(405, 'read_only_preview');
+  }
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? 15_000);
   const headers: Record<string, string> = {
@@ -62,6 +67,7 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
   try {
     const response = await fetch(`${API_BASE}${path}`, {
       method: options.method ?? 'GET',
+      ...(isBrowser ? { credentials: 'omit' as const } : {}),
       headers,
       body: options.body === undefined ? undefined : JSON.stringify(options.body),
       signal: controller.signal,

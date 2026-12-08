@@ -79,6 +79,14 @@
     ],
     "extra": {
       "productUrl": "https://synapsecity.sbs"
+    },
+    "web": {
+      "bundler": "metro",
+      "output": "single",
+      "favicon": "./assets/icon.png"
+    },
+    "experiments": {
+      "baseUrl": "/mobile-preview"
     }
   }
 }

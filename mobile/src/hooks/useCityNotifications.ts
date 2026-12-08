@@ -35,7 +35,7 @@ export function useCityNotifications(
   const seen = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!settings.notificationsEnabled) return;
+    if (Platform.OS === 'web' || !settings.notificationsEnabled) return;
     let active = true;
     loadSeenIncident().then((value) => {
       if (active) seen.current = value;
@@ -47,7 +47,7 @@ export function useCityNotifications(
   }, [settings.notificationsEnabled]);
 
   useEffect(() => {
-    if (!incidents || incidents.length === 0) return;
+    if (Platform.OS === 'web' || !incidents || incidents.length === 0) return;
     const newest = [...incidents].sort(
       (a, b) => Date.parse(b.created_at) - Date.parse(a.created_at),
     )[0];

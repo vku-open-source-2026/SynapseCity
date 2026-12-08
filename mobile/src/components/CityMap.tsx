@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { StyleSheet, Text, TouchableOpacity, View, useWindowDimensions } from 'react-native';
+import { Platform, StyleSheet, Text, TouchableOpacity, View, useWindowDimensions } from 'react-native';
 import { WebView, type WebViewMessageEvent } from 'react-native-webview';
 import { Ionicons } from '@expo/vector-icons';
 import type { MapConfig, PublicAsset, PublicIncident, Severity } from '../api/types';
@@ -232,7 +232,7 @@ export function CityMap({
     readyRef.current = false;
     setReady(false);
     setFailed(false);
-    if (offline) return;
+    if (offline || Platform.OS === 'web') return;
     const timer = setTimeout(() => {
       if (!readyRef.current) setFailed(true);
     }, 12_000);
@@ -262,12 +262,12 @@ export function CityMap({
     );
   }, [location.latitude, location.longitude]);
 
-  if (offline || failed) {
+  if (offline || failed || Platform.OS === 'web') {
     return (
       <View style={[styles.fallback, { height }]}>
         <RadarMap location={location} assets={assets} size={Math.min(height - 68, width - 72, 286)} />
         <Text style={styles.fallbackText}>
-          Bản đồ trực tuyến không tải được. Đang hiển thị radar tương đối.
+          {Platform.OS === 'web' ? 'Radar theo vị trí · Bản xem trước trên web' : 'Bản đồ trực tuyến không tải được. Đang hiển thị radar tương đối.'}
         </Text>
       </View>
     );

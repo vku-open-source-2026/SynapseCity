@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Platform } from 'react-native';
 import * as Location from 'expo-location';
 import { DEFAULT_CENTER } from '../lib/geo';
 import { loadLocation, saveLocation, type StoredLocation } from '../lib/storage';
@@ -104,7 +105,7 @@ export function useLocation() {
   }, []);
 
   useEffect(() => {
-    refresh(true).catch(() => undefined);
+    refresh(Platform.OS !== 'web').catch(() => undefined);
   }, [refresh]);
 
   return { location, state, message, refresh };

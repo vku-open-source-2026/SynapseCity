@@ -29,6 +29,35 @@ env:
   CI: "true"
 
 jobs:
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - run: npm ci
+      - run: npm run build:web
+      - name: Verify deployed subpaths in Chromium
+        env:
+          PLAYWRIGHT_CORE_PATH: ${{ runner.temp }}/mobile-browser/node_modules/playwright-core
+        run: |
+          npm install --prefix "${{ runner.temp }}/mobile-browser" --no-audit --no-fund playwright-core@1.65.2 jsqr@1.4.0
+          node "$PLAYWRIGHT_CORE_PATH/cli.js" install --with-deps chromium
+          node scripts/smoke-site.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: synapsecity-mobile-site
+          path: mobile/dist/site/
+          if-no-files-found: error
+          retention-days: 14
+
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -89,7 +118,7 @@ jobs:
         working-directory: mobile/android
         run: |
           chmod +x gradlew
-          ./gradlew :app:assembleRelease --no-daemon --max-workers=2 \
+          ./gradlew :app:assembleRelease --no-daemon --max-workers=1 \
             -PreactNativeArchitectures=arm64-v8a,x86_64 \
             -Pexpo.signing.skip=true \
             -PsynapsecitySourceCommit=${GITHUB_SHA}

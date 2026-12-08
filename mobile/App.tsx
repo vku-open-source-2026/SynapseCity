@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   BackHandler,
+  Platform,
   StyleSheet,
   Text,
   View,
@@ -41,8 +42,9 @@ import { IncidentDetailScreen } from './src/screens/IncidentDetailScreen';
 import { WidgetHelpScreen } from './src/screens/WidgetHelpScreen';
 import { PublicDataNotice } from './src/components/PublicDataNotice';
 import { TabBar } from './src/components/TabBar';
+import { PreviewLink } from './src/components/PreviewLink';
 
-Notifications.setNotificationHandler({
+if (Platform.OS !== 'web') Notifications.setNotificationHandler({
   handleNotification: async () => ({
     shouldShowBanner: true,
     shouldShowList: true,
@@ -130,16 +132,46 @@ function AppShell() {
     }, { cancelRefetch: false });
   }, [queryClientInstance]);
 
-  const navigate = useCallback((route: AppRoute) => {
-    setStack((current) => [...current, route]);
+  const readPreviewRoute = useCallback(() => {
+    const path = window.location.hash.replace(/^#\/?/, '');
+    const tabName = tabRoutes.find((name) => name === path);
+    const route = tabName ? { name: tabName } : parseDeepLink(`synapsecity://${path}`);
+    const next = route ?? { name: startTab };
+    if (tabRoutes.includes(next.name)) {
+      setTab(next.name);
+      setStack([next]);
+    } else {
+      setTab(startTab);
+      setStack([{ name: startTab }, next]);
+    }
   }, []);
+
+  const openPreviewRoute = useCallback((route: AppRoute, replace = false) => {
+    const segment = route.name === 'widget-help' ? 'widget' : route.name;
+    const value = Object.values(route.params ?? {})[0];
+    const hash = `#/${segment}${value ? '/' + encodeURIComponent(value) : ''}`;
+    if (replace) window.history.replaceState(null, '', hash);
+    else if (window.location.hash !== hash) window.history.pushState({ synapsePreview: true }, '', hash);
+    readPreviewRoute();
+  }, [readPreviewRoute]);
+
+  const navigate = useCallback((route: AppRoute) => {
+    if (Platform.OS === 'web') return openPreviewRoute(route);
+    setStack((current) => [...current, route]);
+  }, [openPreviewRoute]);
 
   const goTab = useCallback((route: AppRouteName) => {
+    if (Platform.OS === 'web') return openPreviewRoute({ name: route });
     setTab(route);
     setStack([{ name: route }]);
-  }, []);
+  }, [openPreviewRoute]);
 
   const goBack = useCallback(() => {
+    if (Platform.OS === 'web') {
+      if (window.history.state?.synapsePreview) window.history.back();
+      else openPreviewRoute({ name: startTab }, true);
+      return;
+    }
     setStack((current) => {
       if (current.length > 1) return current.slice(0, -1);
       if (tab !== startTab) {
@@ -148,9 +180,18 @@ function AppShell() {
       }
       return current;
     });
-  }, [tab]);
+  }, [tab, openPreviewRoute]);
 
   useEffect(() => {
+    if (Platform.OS === 'web') {
+      readPreviewRoute();
+      window.addEventListener('popstate', readPreviewRoute);
+      window.addEventListener('hashchange', readPreviewRoute);
+      return () => {
+        window.removeEventListener('popstate', readPreviewRoute);
+        window.removeEventListener('hashchange', readPreviewRoute);
+      };
+    }
     const handleUrl = (url: string | null) => {
       const route = parseDeepLink(url);
       if (route) {
@@ -164,9 +205,10 @@ function AppShell() {
     Linking.getInitialURL().then(handleUrl).catch(() => undefined);
     const subscription = Linking.addEventListener('url', (event) => handleUrl(event.url));
     return () => subscription.remove();
-  }, [goTab]);
+  }, [goTab, readPreviewRoute]);
 
   useEffect(() => {
+    if (Platform.OS === 'web') return;
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
       if (stack.length > 1) {
         setStack((current) => current.slice(0, -1));
@@ -231,6 +273,9 @@ function AppShell() {
       case 'scan':
         return <ScanScreen navigate={navigate} onBack={goBack} />;
       case 'report':
+        if (Platform.OS === 'web') return <PreviewLink title="Báo sự cố" label="Mở biểu mẫu công khai"
+          url={`https://synapsecity.sbs/public/report${current.params?.assetCode ? '/' + encodeURIComponent(current.params.assetCode) : ''}`}
+          onBack={goBack} />;
         return (
           <ReportScreen
             key={current.params?.assetCode ?? 'general'}
@@ -252,6 +297,8 @@ function AppShell() {
           />
         );
       case 'account':
+        if (Platform.OS === 'web') return <PreviewLink title="Tài khoản" label="Mở workspace SynapseDX"
+          url="https://synapsedx.sbs/workspace?product=city" onBack={goBack} />;
         return (
           <AccountScreen
             navigate={navigate}

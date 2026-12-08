@@ -1,0 +1,8 @@
+{
+  "slug": "synapsecity",
+  "origin": "https://synapsecity.sbs",
+  "applicationId": "sbs.synapsecity.mobile",
+  "previewRoute": "map",
+  "previewHeading": "Hạ tầng đô thị",
+  "apiCheck": "https://synapsecity.sbs/v1/public/ngsi-ld/v1/entities"
+}
