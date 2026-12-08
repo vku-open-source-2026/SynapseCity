@@ -11,7 +11,8 @@ interface Snapshot<T> {
 
 const prefix = `synapsecity.public-assets.v1:${API_BASE}`;
 const maxAge = 7 * 24 * 60 * 60_000;
-const maxChars = 750_000;
+// A non-ASCII row must still fit Android's two-megabyte CursorWindow.
+const maxChars = 600_000;
 type Detail = Snapshot<PublicAsset> & { reference: string };
 
 function current(timestamp: number) {
@@ -28,7 +29,7 @@ function encode<T>(rows: T[], limit: number, timestamp: number) {
     records.push(encoded);
     remaining -= encoded.length + 1;
   }
-  return `{"updatedAt":${timestamp},"data":[${records.join(',')}]}`;
+  return { value: `{"updatedAt":${timestamp},"data":[${records.join(',')}]}`, count: records.length };
 }
 
 async function read<T>(suffix: string): Promise<Snapshot<T[]> | null> {
@@ -64,8 +65,8 @@ export function saveCatalog(data: PublicAsset[], timestamp: number) {
   catalogWrite = catalogWrite.then(async () => {
     const previous = await loadCatalog();
     if (previous && previous.updatedAt > timestamp) return;
-    const value = encode(data, 1000, timestamp);
-    if (data.length === 0 || !value.endsWith('"data":[]}')) {
+    const { value, count } = encode(data, 1000, timestamp);
+    if (data.length === 0 || count > 0) {
       await AsyncStorage.setItem(`${prefix}:catalog`, value);
     }
   }).catch(() => undefined);
@@ -81,7 +82,7 @@ export function saveAssetDetail(code: string, data: PublicAsset, updatedAt: numb
       { data, updatedAt, reference: code.trim().toLowerCase() },
       ...saved.filter((entry) => entry.data.asset_code !== data.asset_code && current(entry.updatedAt)),
     ];
-    await AsyncStorage.setItem(`${prefix}:details`, encode(next, 40, Date.now()));
+    await AsyncStorage.setItem(`${prefix}:details`, encode(next, 40, Date.now()).value);
   }).catch(() => undefined);
   return detailWrite;
 }

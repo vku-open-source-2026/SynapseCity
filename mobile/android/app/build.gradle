@@ -141,7 +141,13 @@ android {
     }
     def noticeAssets = layout.buildDirectory.dir("generated/licenseNotices/assets")
     def noticeRoot = rootProject.file("../../LICENSE").exists() ? rootProject.file("../../") : rootProject.file("..")
+    def noticeSourceCommit = providers.gradleProperty("synapsecitySourceCommit")
+        .orElse(providers.environmentVariable("SOURCE_COMMIT"))
+        .orElse(providers.exec {
+            commandLine "git", "rev-parse", "HEAD"
+        }.standardOutput.asText.map { it.trim() })
     tasks.register("copyLicenseNotices", Copy) {
+        inputs.property("sourceCommit", noticeSourceCommit)
         from(new File(noticeRoot, "LICENSE"))
         from(new File(noticeRoot, "NOTICE"))
         from(new File(noticeRoot, "THIRD-PARTY.md"))
@@ -158,10 +164,7 @@ android {
         }
         into noticeAssets
         doLast {
-            def sourceCommit = findProperty("synapsecitySourceCommit") ?: System.getenv("SOURCE_COMMIT") ?: ""
-            if (!sourceCommit.trim()) {
-                throw new GradleException("Set -PsynapsecitySourceCommit or SOURCE_COMMIT for APK license notices")
-            }
+            def sourceCommit = inputs.properties.sourceCommit
             def template = new File(noticeRoot, "licenses/SOURCE-OFFER.md").text
             def rendered = template.replace("SOURCE_COMMIT", sourceCommit.trim())
             new File(noticeAssets.get().asFile, "SOURCE-OFFER.txt").text = rendered
