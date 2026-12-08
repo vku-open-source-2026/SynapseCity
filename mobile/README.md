@@ -8,7 +8,9 @@ home-screen widget uses the same light visual language.
 
 ## What it does
 
-- **Nearby assets** using the device GPS, sorted by distance with status.
+- **Public assets** in searchable list, nearby and map views, with asset details
+  from the NGSI-LD CityAsset projection. The nearby view uses device GPS to sort
+  assets within 5 km.
 - **Interactive map** using the production City map config (VIETMAP tiles through
   `/v1/map/tiles/...`), with a native radar fallback if tiles fail.
 - **QR / NFC scanning**: reads the production QR URL
@@ -64,6 +66,21 @@ directory (`C:\synapsecity-build`), links `node_modules`, builds and copies the
 APK to `mobile/dist/`. Use it if a direct Gradle build fails with
 "Filename longer than 260 characters".
 
+On WSL or Linux, use Node 22, JDK 17 and a Linux SDK at `ANDROID_HOME` with
+`platforms;android-37.0`, `build-tools;37.0.0`, `ndk;27.1.12297006`,
+`cmake;3.22.1` and `platform-tools`. From `mobile/`:
+
+```bash
+node ../scripts/license-gate.mjs --npm-only --npm-lock mobile/package-lock.json \
+  --notices-output ../licenses/THIRD-PARTY-NOTICES.generated.txt
+(cd android && ./gradlew :app:assembleRelease --max-workers=1 -PreactNativeArchitectures=arm64-v8a,x86_64)
+```
+
+The release APK embeds the JS bundle. The Mobile build workflow publishes an
+unsigned APK when dispatched against a branch. Runtime dependencies added for
+offline and edge-to-edge support are expo-network, expo-crypto and
+react-native-safe-area-context, all MIT. Their license texts ship in the APK.
+
 ### Signing
 
 `android/keystore.properties` and `android/app/release.keystore` are git-ignored.
@@ -110,10 +127,20 @@ mirroring the web console (`publicApi.createAnonymousIncident` /
 `publicApi.uploadPhotos`). Photos must be City public file ids for the same
 report and cap at 10 total.
 
-> TODO(mobile-turnstile): the native app has no Turnstile widget yet, so
-> `turnstileToken` is currently `undefined`. Wire a native challenge (e.g.
-> WebView) and thread its token through `createPublicIncident` and the photo
-> flow; the server still enforces Turnstile when `REQUIRE_TURNSTILE=true`.
+### Saved public data and report drafts
+
+The app keeps a bounded public catalog and the 40 most recently saved asset
+details for up to seven days. Cached views show their last successful update.
+The app revalidates the public projections when connectivity returns.
+
+Report edits are saved on the device (up to 20 reports) and stay marked
+**Chưa gửi** until the user confirms and the app receives a server response.
+An interrupted request keeps its exact body and idempotency key. City provides
+a 24-hour replay window in server process memory. The app requires explicit
+confirmation before retrying, and stops retrying an unconfirmed request when
+that window has elapsed. The confirmation screen uses the server's incident
+reference and status. A deployment that requires Turnstile offers the public
+web form while the native draft remains saved on the device.
 
 ## Verification
 

@@ -33,11 +33,13 @@ type RequestOptions = {
   token?: string | null;
   timeoutMs?: number;
   headers?: Record<string, string>;
+  onHeaders?: (headers: Headers) => void;
 };
 
 type ErrorBody = {
   error?: string;
   detail?: string;
+  code?: string;
   message?: string;
 };
 
@@ -79,11 +81,12 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
       const body = asRecord(parsed) as ErrorBody | null;
       throw new ApiError(
         response.status,
-        String(body?.error || body?.message || `http_${response.status}`),
+        String(body?.code || body?.error || body?.message || `http_${response.status}`),
         body?.detail,
       );
     }
 
+    options.onHeaders?.(response.headers);
     return parsed as T;
   } catch (error) {
     if (error instanceof ApiError) throw error;

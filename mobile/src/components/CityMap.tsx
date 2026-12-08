@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { StyleSheet, Text, TouchableOpacity, View, useWindowDimensions } from 'react-native';
 import { WebView, type WebViewMessageEvent } from 'react-native-webview';
 import { Ionicons } from '@expo/vector-icons';
 import type { MapConfig, PublicAsset, PublicIncident, Severity } from '../api/types';
@@ -19,6 +19,7 @@ interface CityMapProps {
   onSelectIncident: (reference: string) => void;
   height?: number;
   focusDataOnly?: boolean;
+  offline?: boolean;
 }
 
 function escapeJson(value: unknown): string {
@@ -86,10 +87,16 @@ function buildHtml(
   var origin = ${escapeJson(location)};
   var focusDataOnly = ${focusDataOnly ? 'true' : 'false'};
   var map = L.map('map', { zoomControl: false, attributionControl: true }).setView([origin.latitude, origin.longitude], 15);
-  L.tileLayer(${escapeJson(mapConfig.tileUrl)}, {
+  var tiles = L.tileLayer(${escapeJson(mapConfig.tileUrl)}, {
     maxZoom: ${Number(mapConfig.maxZoom) || 20},
     attribution: ${escapeJson(mapConfig.attribution)}
-  }).addTo(map);
+  });
+  var loaded = false;
+  tiles.on('tileload', function () {
+    if (!loaded) window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'ready' }));
+    loaded = true;
+  });
+  tiles.addTo(map);
   L.control.zoom({ position: 'bottomright' }).addTo(map);
 
   var bounds = [];
@@ -131,10 +138,7 @@ function buildHtml(
   if (bounds.length > 1) {
     map.fitBounds(bounds, { padding: [42, 42], maxZoom: 16 });
   }
-  setTimeout(function () {
-    map.invalidateSize();
-    window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'ready' }));
-  }, 180);
+  setTimeout(function () { map.invalidateSize(); }, 180);
 </script>
 </body>
 </html>`;
@@ -149,11 +153,13 @@ export function CityMap({
   onSelectIncident,
   height = 380,
   focusDataOnly = false,
+  offline = false,
 }: CityMapProps) {
   const webRef = useRef<React.ComponentRef<typeof WebView>>(null);
   const readyRef = useRef(false);
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
+  const { width } = useWindowDimensions();
 
   const payloadAssets = useMemo(
     () =>
@@ -226,11 +232,12 @@ export function CityMap({
     readyRef.current = false;
     setReady(false);
     setFailed(false);
+    if (offline) return;
     const timer = setTimeout(() => {
       if (!readyRef.current) setFailed(true);
     }, 12_000);
     return () => clearTimeout(timer);
-  }, [html]);
+  }, [html, offline]);
 
   const handleMessage = useCallback(
     (event: WebViewMessageEvent) => {
@@ -255,10 +262,10 @@ export function CityMap({
     );
   }, [location.latitude, location.longitude]);
 
-  if (failed) {
+  if (offline || failed) {
     return (
       <View style={[styles.fallback, { height }]}>
-        <RadarMap location={location} assets={assets} size={Math.min(height - 40, 300)} />
+        <RadarMap location={location} assets={assets} size={Math.min(height - 68, width - 72, 286)} />
         <Text style={styles.fallbackText}>
           Bản đồ trực tuyến không tải được. Đang hiển thị radar tương đối.
         </Text>

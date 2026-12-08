@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
-import { asList, request } from './client';
+import { request } from './client';
+import { getEntity, listEntities, toMaintenanceSummary, toPublicAsset, toPublicIncident } from './publicEntities';
 import type {
   CreateIncidentInput,
-  MaintenanceSummary,
   MapConfig,
   ProductInfo,
   PublicAsset,
@@ -15,43 +15,29 @@ export const cityApi = {
 
   getMapConfig: () => request<MapConfig>('/map/config'),
 
-  listPublicAssets: async (params?: { limit?: number; offset?: number }): Promise<PublicAsset[]> => {
-    const query = new URLSearchParams();
-    query.set('limit', String(params?.limit ?? 100));
-    if (params?.offset) query.set('offset', String(params.offset));
-    return asList<PublicAsset>(await request(`/public/assets?${query.toString()}`));
-  },
-
-  /**
-   * Read every public asset page. The public projection pages at 500 rows, so
-   * the map/nearby views must not stop at the first 200 rows.
-   */
   listAllPublicAssets: async (): Promise<PublicAsset[]> => {
     const pageSize = 500;
-    const all: PublicAsset[] = [];
+    const assets = new Map<string, PublicAsset>();
     for (let offset = 0; ; offset += pageSize) {
-      const page = await cityApi.listPublicAssets({ limit: pageSize, offset });
-      if (page.length === 0) break;
-      all.push(...page);
+      const { rows, total } = await listEntities('CityAsset', pageSize, offset);
+      for (const row of rows) {
+        const asset = toPublicAsset(row);
+        assets.set(asset.asset_code, asset);
+      }
+      // The server can filter records out after paging its dataset.
+      if (total === undefined ? rows.length < pageSize : offset + pageSize >= total) break;
     }
-    return all;
+    return Array.from(assets.values());
   },
 
-  getPublicAsset: (code: string) =>
-    request<PublicAsset>(`/public/assets/${encodeURIComponent(code.trim())}`),
+  getPublicAsset: async (code: string) => toPublicAsset(await getEntity('CityAsset', code)),
 
-  getMaintenanceSummary: (code: string) =>
-    request<MaintenanceSummary>(`/public/assets/${encodeURIComponent(code.trim())}/maintenance-summary`),
+  getMaintenanceSummary: async (code: string) => toMaintenanceSummary(await getEntity('CityAsset', code)),
 
-  listPublicIncidents: async (params?: { limit?: number; offset?: number }): Promise<PublicIncident[]> => {
-    const query = new URLSearchParams();
-    query.set('limit', String(params?.limit ?? 100));
-    if (params?.offset) query.set('offset', String(params.offset));
-    return asList<PublicIncident>(await request(`/public/incidents?${query.toString()}`));
-  },
+  listPublicIncidents: async (params?: { limit?: number; offset?: number }): Promise<PublicIncident[]> =>
+    (await listEntities('CityIncident', params?.limit ?? 100, params?.offset)).rows.map(toPublicIncident),
 
-  getPublicIncident: (reference: string) =>
-    request<PublicIncident>(`/public/incidents/${encodeURIComponent(reference.trim())}`),
+  getPublicIncident: async (reference: string) => toPublicIncident(await getEntity('CityIncident', reference)),
 
   /**
    * Anonymous citizen report. Mirrors the web console (`publicApi.createAnonymousIncident`):
@@ -63,13 +49,14 @@ export const cityApi = {
    * available (e.g. via a WebView challenge). Until then the server still
    * enforces Turnstile when `REQUIRE_TURNSTILE=true`.
    */
-  createPublicIncident: (input: CreateIncidentInput, options?: { turnstileToken?: string }) =>
+  createPublicIncident: (input: CreateIncidentInput, options?: { turnstileToken?: string; idempotencyKey?: string }) =>
     request<PublicIncident>('/public/incidents', {
       method: 'POST',
       body: input,
-      ...(options?.turnstileToken
-        ? { headers: { 'CF-Turnstile-Response': options.turnstileToken } }
-        : {}),
+      headers: {
+        ...(options?.turnstileToken ? { 'CF-Turnstile-Response': options.turnstileToken } : {}),
+        ...(options?.idempotencyKey ? { 'Idempotency-Key': options.idempotencyKey } : {}),
+      },
     }),
 
   /**

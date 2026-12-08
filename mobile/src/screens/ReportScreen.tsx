@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
-import React, { useMemo, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { Alert, Keyboard, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { useQuery } from '@tanstack/react-query';
-import { cityApi } from '../api/city';
-import { errorMessage } from '../api/client';
-import type { PublicIncident, Severity } from '../api/types';
+import { useCachedAsset } from '../hooks/useCachedAssets';
+import type { useConnection } from '../hooks/useConnection';
+import { assetCoordinates } from '../lib/geo';
+import { discardReportDraft, emptyReport, loadReportDrafts, reportScope, retryAvailable,
+  saveReportDraft, submitReportDraft, type ReportDraft, type ReportFields } from '../lib/reportDrafts';
+import { ApiError, errorMessage } from '../api/client';
+import type { CreateIncidentInput, Severity } from '../api/types';
 import type { AppRoute } from '../lib/deepLink';
-import { categoryLabel, colors, severityMeta } from '../lib/format';
+import { categoryLabel, colors, incidentStatusLabel, severityMeta } from '../lib/format';
 import type { AppLocation } from '../hooks/useLocation';
 import {
   Card,
@@ -29,74 +32,138 @@ interface ReportScreenProps {
   navigate: (route: AppRoute) => void;
   onBack: () => void;
   initialAssetCode?: string;
+  connection: ReturnType<typeof useConnection>;
 }
 
-export function ReportScreen({ location, navigate, onBack, initialAssetCode }: ReportScreenProps) {
-  const [title, setTitle] = useState('');
-  const [description, setDescription] = useState('');
-  const [address, setAddress] = useState('');
-  const [category, setCategory] = useState('damage');
-  const [severity, setSeverity] = useState<Severity>('medium');
-  // TODO(mobile-turnstile): wire a native Turnstile challenge (e.g. WebView)
-  // and pass its token below; until then reports rely on the server-side
-  // Turnstile check when REQUIRE_TURNSTILE=true.
-  const [turnstileToken] = useState<string | undefined>(undefined);
+export function ReportScreen({ location, navigate, onBack, initialAssetCode, connection }: ReportScreenProps) {
+  const scope = reportScope(initialAssetCode);
+  const { data: asset } = useCachedAsset(initialAssetCode ?? null, connection);
+  const [reports, setReports] = useState<Record<string, ReportDraft>>({});
+  const [fields, setFields] = useState(emptyReport);
+  const latest = useRef(emptyReport);
+  const busy = useRef(false);
+  const [loading, setLoading] = useState(true);
+  const [unavailable, setUnavailable] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [created, setCreated] = useState<PublicIncident | null>(null);
+  const [storageError, setStorageError] = useState<string | null>(null);
+  const [webVerification, setWebVerification] = useState(false);
+  const [confirmed, setConfirmed] = useState<ReportDraft['receipt']>();
+  const draft = reports[scope];
+  const created = confirmed ?? draft?.receipt;
+  const locked = submitting || Boolean(draft?.attempt);
+  const canRetry = !draft || retryAvailable(draft);
 
-  const assetQuery = useQuery({
-    queryKey: ['city', 'asset', initialAssetCode || 'none'],
-    queryFn: () => cityApi.getPublicAsset(initialAssetCode as string),
-    enabled: Boolean(initialAssetCode),
-    retry: 0,
-  });
+  useEffect(() => {
+    let active = true;
+    void loadReportDrafts().then((all) => {
+      if (!active) return;
+      setReports(all);
+      latest.current = all[scope]?.fields ?? emptyReport;
+      setFields(latest.current);
+    }).catch(() => {
+      if (active) setUnavailable(true);
+    }).finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [scope]);
 
-  const asset = assetQuery.data;
-  const validation = useMemo(() => {
-    if (title.trim().length < 5) return 'Tiêu đề cần ít nhất 5 ký tự.';
-    if (description.trim().length < 10) return 'Mô tả cần ít nhất 10 ký tự.';
-    return null;
-  }, [title, description]);
+  const edit = (patch: Partial<ReportFields>) => {
+    if (locked || busy.current || unavailable) return;
+    const next = { ...latest.current, ...patch };
+    latest.current = next;
+    setFields(next);
+    setSaving(true);
+    void saveReportDraft(scope, next).then(setReports).then(() => setStorageError(null))
+      .catch((failure: Error) => setStorageError(failure.message))
+      .finally(() => { if (latest.current === next) setSaving(false); });
+  };
 
-  const submit = async () => {
-    if (validation) {
-      setError(validation);
-      return;
+  const discard = async () => {
+    try {
+      setReports(await discardReportDraft(scope));
+      setConfirmed(undefined);
+      latest.current = emptyReport;
+      setFields(emptyReport);
+      setError(null);
+      setStorageError(null);
+      setWebVerification(false);
+    } catch (failure) {
+      setStorageError(errorMessage(failure));
     }
+  };
+
+  const submit = async (body: CreateIncidentInput) => {
+    if (busy.current) return;
+    busy.current = true;
     setSubmitting(true);
     setError(null);
+    setWebVerification(false);
     try {
-      const incident = await cityApi.createPublicIncident(
-        {
-          title: title.trim(),
-          description: description.trim(),
-          category,
-          severity,
-          ...(asset ? { asset_id: asset.id || asset.asset_code } : {}),
-          location: {
-            address: address.trim() || asset?.location?.address || 'Vị trí hiện tại',
-            coordinates: {
-              latitude: location.latitude,
-              longitude: location.longitude,
-            },
-            geometry: {
-              type: 'Point',
-              coordinates: [location.longitude, location.latitude],
-            },
-          },
-        },
-        turnstileToken ? { turnstileToken } : undefined,
-      );
-      // The response carries a one-time edit_token for photo appends
-      // (cityApi.appendPublicIncidentPhotos); keep it with the created record.
-      setCreated(incident);
-    } catch (submitError) {
-      setError(errorMessage(submitError));
+      if (!draft?.attempt) await saveReportDraft(scope, latest.current);
+      const result = await submitReportDraft(scope, body);
+      setConfirmed(result.receipt);
+      if (!result.saved) setStorageError('Máy chủ đã xác nhận. Không lưu được mã xác nhận trên thiết bị.');
+    } catch (failure) {
+      if (failure instanceof ApiError && failure.code.startsWith('turnstile')) {
+        setWebVerification(true);
+        setError('Máy chủ yêu cầu xác minh trên trang web. Bản nháp vẫn được lưu trên thiết bị.');
+      } else {
+        setError(errorMessage(failure));
+      }
     } finally {
+      try {
+        setReports(await loadReportDrafts());
+      } catch {
+        setStorageError('Không đọc được trạng thái đã lưu. Mở lại biểu mẫu trước khi thử gửi lại.');
+        setUnavailable(true);
+      }
+      busy.current = false;
       setSubmitting(false);
     }
   };
+
+  const confirm = () => {
+    if (connection.offline || !canRetry || busy.current) return;
+    const entry = latest.current;
+    const coordinates = entry.coordinates ?? (asset ? assetCoordinates(asset) : null);
+    const address = entry.address.trim() || asset?.location?.address || (coordinates ? 'Vị trí đã chọn' : '');
+    const validation = entry.title.trim().length < 5 ? 'Tiêu đề cần ít nhất 5 ký tự.'
+      : entry.description.trim().length < 10 ? 'Mô tả cần ít nhất 10 ký tự.'
+        : !address ? 'Nhập địa chỉ hoặc chọn vị trí GPS.' : null;
+    if (validation && !draft?.attempt) {
+      setError(validation);
+      return;
+    }
+    const body: CreateIncidentInput = draft?.attempt?.body ?? {
+      title: entry.title.trim(),
+      description: entry.description.trim(),
+      category: entry.category,
+      severity: entry.severity,
+      ...(initialAssetCode ? { asset_id: asset?.id || initialAssetCode } : {}),
+      location: {
+        address,
+        ...(coordinates ? {
+          coordinates,
+          geometry: { type: 'Point', coordinates: [coordinates.longitude, coordinates.latitude] },
+        } : {}),
+      },
+    };
+    Keyboard.dismiss();
+    Alert.alert(draft?.attempt ? 'Thử gửi lại báo cáo?' : 'Xác nhận gửi báo cáo',
+      `${body.title}\n${body.location?.address ?? ''}`,
+      [{ text: 'Quay lại', style: 'cancel' }, { text: 'Gửi', onPress: () => void submit(body) }]);
+  };
+
+  if (loading || unavailable) {
+    return (
+      <Screen>
+        <PageHeader title="Báo sự cố hạ tầng" onBack={onBack} />
+        {loading ? <Text style={styles.locationText}>Đang đọc bản nháp…</Text>
+          : <ErrorNotice message={storageError ?? 'Không đọc được bản nháp trên thiết bị.'} />}
+      </Screen>
+    );
+  }
 
   if (created) {
     return (
@@ -111,10 +178,10 @@ export function ReportScreen({ location, navigate, onBack, initialAssetCode }: R
             {created.incident_number || created.incident_code || created.id}
           </Text>
           <Text style={styles.successBody}>
-            Báo cáo đã vào hàng chờ của đội vận hành SynapseCity. Bạn có thể tra cứu lại bằng mã
-            sự cố ở mục Sự cố.
+            {incidentStatusLabel(created.status)} · Tra cứu bằng mã sự cố
           </Text>
         </Card>
+        {storageError ? <ErrorNotice message={storageError} /> : null}
         <PrimaryButton
           label="Xem sự cố vừa gửi"
           icon="open-outline"
@@ -128,11 +195,7 @@ export function ReportScreen({ location, navigate, onBack, initialAssetCode }: R
         <PrimaryButton
           label="Gửi báo cáo khác"
           tone="ghost"
-          onPress={() => {
-            setCreated(null);
-            setTitle('');
-            setDescription('');
-          }}
+          onPress={() => void discard()}
         />
       </Screen>
     );
@@ -143,9 +206,19 @@ export function ReportScreen({ location, navigate, onBack, initialAssetCode }: R
       <PageHeader
         eyebrow="CÔNG DÂN"
         title="Báo sự cố hạ tầng"
-        subtitle="Gửi tới đội vận hành SynapseCity. Không cần tài khoản."
+        subtitle="Báo sự cố công khai tới đội vận hành SynapseCity"
         onBack={onBack}
       />
+
+      <Card tone={connection.offline || draft?.attempt ? "danger" : "cyan"}>
+        <Text style={styles.locationTitle}>
+          {connection.offline ? 'Ngoại tuyến · ' : ''}{draft?.attempt ? 'Chưa có xác nhận từ máy chủ' : 'Bản nháp · Chưa gửi'}
+        </Text>
+        <Text style={styles.locationText} accessibilityLiveRegion="polite">
+          {saving ? 'Đang lưu…' : draft ? `Đã lưu ${new Date(draft.updatedAt).toLocaleString('vi-VN')}` : 'Nội dung được lưu trên thiết bị khi bạn nhập.'}
+        </Text>
+        {!canRetry ? <Text style={styles.locationWarn}>Đã hết thời gian gửi lại. Kiểm tra mục Sự cố trước khi tạo báo cáo mới.</Text> : null}
+      </Card>
 
       {asset ? (
         <Card tone="cyan" style={styles.assetCard}>
@@ -157,29 +230,33 @@ export function ReportScreen({ location, navigate, onBack, initialAssetCode }: R
             </Text>
           </View>
         </Card>
-      ) : null}
+      ) : initialAssetCode ? <Text style={styles.assetMeta}>Tài sản {initialAssetCode}</Text> : null}
 
       <Card>
         <TextField
           label="Tiêu đề"
-          value={title}
-          onChangeText={setTitle}
+          value={fields.title}
+          editable={!locked}
+          onChangeText={(title) => edit({ title })}
           placeholder="VD: Nắp hố ga bị bật trên đường"
           maxLength={140}
         />
         <TextField
           label="Mô tả"
-          value={description}
-          onChangeText={setDescription}
+          value={fields.description}
+          editable={!locked}
+          onChangeText={(description) => edit({ description })}
           placeholder="Mô tả hiện tượng, mức độ nguy hiểm và vị trí cụ thể…"
           multiline
           maxLength={2000}
         />
         <TextField
           label="Địa chỉ / mốc tham chiếu"
-          value={address}
-          onChangeText={setAddress}
+          value={fields.address}
+          editable={!locked}
+          onChangeText={(address) => edit({ address })}
           placeholder={asset?.location?.address || 'VD: gần ngã tư Nguyễn Tất Thành'}
+          maxLength={500}
         />
       </Card>
 
@@ -189,8 +266,8 @@ export function ReportScreen({ location, navigate, onBack, initialAssetCode }: R
           <Chip
             key={value}
             label={categoryLabel(value)}
-            active={category === value}
-            onPress={() => setCategory(value)}
+            active={fields.category === value}
+            onPress={locked ? undefined : () => edit({ category: value })}
           />
         ))}
       </View>
@@ -202,15 +279,18 @@ export function ReportScreen({ location, navigate, onBack, initialAssetCode }: R
           return (
             <Pressable
               key={value}
-              onPress={() => setSeverity(value)}
+              accessibilityRole="button"
+              accessibilityState={{ selected: fields.severity === value, disabled: locked }}
+              disabled={locked}
+              onPress={() => edit({ severity: value })}
               style={[
                 styles.severity,
-                { borderColor: severity === value ? meta.color : colors.border },
-                severity === value && { backgroundColor: meta.bg },
+                { borderColor: fields.severity === value ? meta.color : colors.border },
+                fields.severity === value && { backgroundColor: meta.bg },
               ]}
             >
               <View style={[styles.severityDot, { backgroundColor: meta.color }]} />
-              <Text style={[styles.severityText, severity === value && { color: meta.color }]}>
+              <Text style={[styles.severityText, fields.severity === value && { color: meta.color }]}>
                 {meta.label}
               </Text>
             </Pressable>
@@ -219,31 +299,38 @@ export function ReportScreen({ location, navigate, onBack, initialAssetCode }: R
       </View>
 
       <Card>
-        <View style={styles.locationRow}>
-          <Ionicons name="location" size={18} color={colors.cyan} />
-          <View style={{ flex: 1 }}>
-            <Text style={styles.locationTitle}>Vị trí gửi kèm</Text>
-            <Text style={styles.locationText}>
-              {location.latitude.toFixed(6)}, {location.longitude.toFixed(6)}
-              {location.isFallback ? ' · vị trí mặc định Đà Nẵng' : ''}
-            </Text>
-          </View>
-        </View>
-        {location.isFallback ? (
-          <Text style={styles.locationWarn}>
-            Chưa có vị trí GPS chính xác. Đang dùng trung tâm Đà Nẵng; báo cáo vẫn gửi được nhưng nên
-            bật GPS để đội kỹ thuật đến đúng chỗ.
-          </Text>
+        <Text style={styles.locationTitle}>Vị trí gửi kèm</Text>
+        <Text style={styles.locationText}>
+          {fields.coordinates ? `${fields.coordinates.latitude.toFixed(5)}, ${fields.coordinates.longitude.toFixed(5)}`
+            : asset ? 'Vị trí tài sản hoặc địa chỉ đã nhập' : 'Địa chỉ đã nhập'}
+        </Text>
+        <PrimaryButton label="Dùng vị trí GPS" tone="ghost" icon="locate" disabled={locked || location.isFallback}
+          onPress={() => edit({ coordinates: { latitude: location.latitude, longitude: location.longitude } })} />
+        {fields.coordinates && !locked ? (
+          <PrimaryButton label="Bỏ vị trí GPS" tone="ghost" onPress={() => edit({ coordinates: undefined })} />
         ) : null}
       </Card>
 
       {error ? <ErrorNotice message={error} /> : null}
-      <PrimaryButton
-        label="Gửi báo cáo tới SynapseCity"
-        icon="send"
-        loading={submitting}
-        onPress={() => submit().catch(() => undefined)}
-      />
+      {storageError ? <ErrorNotice message={storageError} /> : null}
+      {webVerification ? (
+        <PrimaryButton label="Mở biểu mẫu trên web" tone="ghost" icon="open-outline"
+          onPress={() => Linking.openURL(`https://synapsecity.sbs/public/report${initialAssetCode ? '/' + encodeURIComponent(initialAssetCode) : ''}`)} />
+      ) : null}
+      <PrimaryButton label={draft?.attempt ? 'Xem lại và gửi lại' : 'Xem lại và gửi'} icon="send"
+        loading={submitting} disabled={connection.offline || !canRetry} onPress={confirm} />
+      {draft ? (
+        <PrimaryButton label="Xóa bản nháp" tone="ghost" disabled={submitting} onPress={() =>
+          Alert.alert('Xóa bản nháp trên thiết bị?', draft.attempt ? 'Kiểm tra mục Sự cố nếu lần gửi trước chưa có xác nhận.' : '',
+            [{ text: 'Giữ bản nháp', style: 'cancel' }, { text: 'Xóa', style: 'destructive', onPress: () => void discard() }])
+        } />
+      ) : null}
+      {Object.entries(reports).filter(([key]) => key !== scope).map(([key, report]) => (
+        <PrimaryButton key={key} tone="ghost" icon={report.receipt ? 'receipt-outline' : 'document-outline'}
+          label={report.receipt ? `Xác nhận · ${report.receipt.incident_number || report.receipt.id}`
+            : `Bản nháp · ${report.fields.title || key.replace(/^asset:/, '')}`}
+          onPress={() => navigate({ name: 'report', params: key.startsWith('asset:') ? { assetCode: key.slice(6) } : undefined })} />
+      ))}
       <Text style={styles.disclaimer}>
         Báo cáo công khai sẽ hiển thị cho cộng đồng; thông tin liên hệ cá nhân không được gửi kèm.
       </Text>
@@ -263,11 +350,10 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderRadius: 12,
     paddingHorizontal: 12,
-    paddingVertical: 9,
+    minHeight: 44,
   },
   severityDot: { width: 7, height: 7, borderRadius: 4 },
   severityText: { color: colors.textMuted, fontSize: 11, fontWeight: '700' },
-  locationRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   locationTitle: { color: colors.text, fontSize: 12, fontWeight: '700' },
   locationText: { color: colors.textMuted, fontSize: 10, marginTop: 2 },
   locationWarn: { color: colors.amber, fontSize: 10, lineHeight: 15 },

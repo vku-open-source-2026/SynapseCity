@@ -52,7 +52,7 @@ class CityWidgetWorker(
                 val distance = distanceMeters(latitude, longitude, coordinates.first, coordinates.second)
                 if (distance > NEARBY_RADIUS_M) continue
                 val asset = WidgetAsset(
-                    code = item.optString("asset_code"),
+                    code = item.optString("assetCode"),
                     name = item.optString("name", "Tài sản hạ tầng"),
                     status = item.optString("status", "active"),
                     distanceM = distance.toInt(),
@@ -99,12 +99,12 @@ class CityWidgetWorker(
             connection.connectTimeout = 15_000
             connection.readTimeout = 20_000
             connection.instanceFollowRedirects = true
-            connection.setRequestProperty("Accept", "application/json")
+            connection.setRequestProperty("Accept", "application/ld+json")
             connection.setRequestProperty("User-Agent", "SynapseCityWidget/0.1 (Android)")
             val code = connection.responseCode
             if (code !in 200..299) error("HTTP $code")
             val body = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-            val totalCount = connection.getHeaderField("x-total-count")
+            val totalCount = connection.getHeaderField("NGSILD-Results-Count")
                 ?.toLongOrNull()
                 ?.takeIf { it >= 0 }
             body to totalCount
@@ -114,17 +114,13 @@ class CityWidgetWorker(
     }
 
     private fun coordinatesOf(item: JSONObject): Pair<Double, Double>? {
-        val location = item.optJSONObject("location")
-        val coordinates = location?.optJSONObject("coordinates")
-        val lat = coordinates?.optDouble("latitude", Double.NaN) ?: Double.NaN
-        val lng = coordinates?.optDouble("longitude", Double.NaN) ?: Double.NaN
-        if (!lat.isNaN() && !lng.isNaN()) return lat to lng
-
-        val geometryCoordinates = location?.optJSONObject("geometry")?.optJSONArray("coordinates")
-            ?: item.optJSONObject("geometry")?.optJSONArray("coordinates")
-            ?: return null
-        if (geometryCoordinates.length() < 2) return null
-        return geometryCoordinates.optDouble(1) to geometryCoordinates.optDouble(0)
+        val location = item.optJSONObject("location") ?: return null
+        if (location.optString("type") != "Point") return null
+        val coordinates = location.optJSONArray("coordinates") ?: return null
+        val latitude = coordinates.optDouble(1, Double.NaN)
+        val longitude = coordinates.optDouble(0, Double.NaN)
+        if (latitude !in -90.0..90.0 || longitude !in -180.0..180.0) return null
+        return latitude to longitude
     }
 
     private fun distanceMeters(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double {
@@ -141,7 +137,7 @@ class CityWidgetWorker(
         const val DEFAULT_LAT = 16.0544
         const val DEFAULT_LNG = 108.2022
         private const val NEARBY_RADIUS_M = 5_000.0
-        private const val ASSETS_URL = "https://synapsecity.sbs/v1/public/assets?limit=200"
+        private const val ASSETS_URL = "https://synapsecity.sbs/v1/public/ngsi-ld/v1/entities?type=CityAsset&options=keyValues&limit=200"
         private const val PERIODIC_NAME = "city-widget-periodic"
         private const val ONE_TIME_NAME = "city-widget-refresh"
 

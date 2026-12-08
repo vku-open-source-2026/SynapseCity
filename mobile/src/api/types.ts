@@ -107,8 +107,8 @@ export interface CreateIncidentInput {
   asset_id?: string;
   location?: {
     address?: string;
-    coordinates: Coordinates;
-    geometry: Geometry;
+    coordinates?: Coordinates;
+    geometry?: Geometry;
   };
 }
 

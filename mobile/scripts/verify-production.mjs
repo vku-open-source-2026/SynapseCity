@@ -37,7 +37,7 @@ async function get(path) {
   throw lastError || new Error(`GET ${path} failed after retries`);
 }
 
-const failures = [];
+const entities = '/public/ngsi-ld/v1/entities';
 
 const product = await get('/city');
 assert(product.response.ok, `GET /city expected 2xx, got ${product.response.status}`);
@@ -50,26 +50,26 @@ assert(
 assert(Array.isArray(product.body?.notOwned), 'GET /city notOwned missing');
 assert(product.body.notOwned.includes('hazards'), 'City boundary does not disclaim hazards');
 
-const assets = await get('/public/assets?limit=200');
-assert(assets.response.ok, `GET /public/assets expected 2xx, got ${assets.response.status}`);
-assert(Array.isArray(assets.body), 'GET /public/assets must return an array');
-assert(assets.body.length > 0, 'No public assets returned from production');
+const assets = await get(`${entities}?type=CityAsset&options=keyValues&limit=500&include_inactive=true`);
+assert(assets.response.ok, `CityAsset list expected 2xx, got ${assets.response.status}`);
+assert(Array.isArray(assets.body) && assets.body.length > 0, 'No public assets returned from production');
 for (const asset of assets.body.slice(0, 10)) {
-  assert(typeof asset.asset_code === 'string', 'asset_code missing');
+  assert(asset.type === 'CityAsset', 'unexpected entity type');
+  assert(typeof asset.assetCode === 'string', 'assetCode missing');
   assert(typeof asset.name === 'string', 'asset name missing');
   assert(typeof asset.status === 'string', 'asset status missing');
-  assert(asset.location?.coordinates?.latitude, 'asset coordinates missing');
 }
-const sample = assets.body.find((asset) => asset.location?.coordinates?.latitude);
-const assetDetail = await get(`/public/assets/${encodeURIComponent(sample.asset_code)}`);
-assert(assetDetail.response.ok, `GET /public/assets/:code failed (${assetDetail.response.status})`);
-assert(assetDetail.body?.asset_code === sample.asset_code, 'asset detail code mismatch');
+const sample = assets.body.find((asset) => asset.location?.type === 'Point' && asset.location.coordinates?.length === 2);
+assert(sample, 'no mappable CityAsset found');
+const assetDetail = await get(`${entities}/urn:ngsi-ld:CityAsset:${encodeURIComponent(sample.assetCode)}?options=keyValues`);
+assert(assetDetail.response.ok, `CityAsset detail failed (${assetDetail.response.status})`);
+assert(assetDetail.body?.assetCode === sample.assetCode, 'asset detail code mismatch');
 
-const incidents = await get('/public/incidents?limit=100');
-assert(incidents.response.ok, `GET /public/incidents expected 2xx, got ${incidents.response.status}`);
-assert(Array.isArray(incidents.body), 'GET /public/incidents must return an array');
+const incidents = await get(`${entities}?type=CityIncident&options=keyValues&limit=100`);
+assert(incidents.response.ok, `CityIncident list expected 2xx, got ${incidents.response.status}`);
+assert(Array.isArray(incidents.body), 'CityIncident list must return an array');
 for (const incident of incidents.body.slice(0, 10)) {
-  assert(typeof incident.id === 'string', 'incident id missing');
+  assert(incident.type === 'CityIncident' && typeof incident.incidentCode === 'string', 'incident code missing');
   assert(typeof incident.title === 'string', 'incident title missing');
   assert(typeof incident.severity === 'string', 'incident severity missing');
   assert(incident.public_visible !== false, 'public incident list leaked an invisible record');
@@ -84,7 +84,7 @@ assert(
   'map tile template is invalid',
 );
 
-const notFound = await get('/public/incidents/DOES-NOT-EXIST');
+const notFound = await get(`${entities}/urn:ngsi-ld:CityIncident:DOES-NOT-EXIST?options=keyValues`);
 assert(notFound.response.status === 404, 'unknown public incident must be 404');
 
 const emergency = await get('/emergency');
@@ -105,10 +105,9 @@ console.log(
       version: product.body.version,
       assets: assets.body.length,
       incidents: incidents.body.length,
-      sampleAsset: sample.asset_code,
+      sampleAsset: sample.assetCode,
       map: map.body.provider,
       boundary: 'ok',
-      failures,
     },
     null,
     2,

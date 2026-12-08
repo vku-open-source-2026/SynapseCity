@@ -6,12 +6,14 @@ import { Ionicons } from '@expo/vector-icons';
 import type { AppRoute } from '../lib/deepLink';
 import { errorMessage } from '../api/client';
 import { assetStatusMeta, categoryLabel, colors } from '../lib/format';
-import { usePublicAsset, useMaintenanceSummary } from '../hooks/useCityData';
+import { useMaintenanceSummary } from '../hooks/useCityData';
+import { useCachedAsset } from '../hooks/useCachedAssets';
+import type { useConnection } from '../hooks/useConnection';
+import { PublicDataNotice } from '../components/PublicDataNotice';
 import { assetCoordinates, distanceMeters, formatDistance } from '../lib/geo';
 import type { AppLocation } from '../hooks/useLocation';
 import {
   Card,
-  Chip,
   Divider,
   ErrorNotice,
   PrimaryButton,
@@ -23,35 +25,40 @@ import { QrCodeView } from '../components/QrCodeView';
 
 interface AssetDetailScreenProps {
   code: string;
+  connection: ReturnType<typeof useConnection>;
   location: AppLocation;
   navigate: (route: AppRoute) => void;
   onBack: () => void;
 }
 
-export function AssetDetailScreen({ code, location, navigate, onBack }: AssetDetailScreenProps) {
-  const assetQuery = usePublicAsset(code);
+export function AssetDetailScreen({ code, connection, location, navigate, onBack }: AssetDetailScreenProps) {
+  const cached = useCachedAsset(code, connection);
+  const assetQuery = cached.query;
   const maintenanceQuery = useMaintenanceSummary(code);
-  const asset = assetQuery.data;
+  const asset = cached.data;
   const coords = asset ? assetCoordinates(asset) : null;
   const distance = coords
     ? distanceMeters({ latitude: location.latitude, longitude: location.longitude }, coords)
     : null;
   const status = assetStatusMeta(asset?.status ?? '');
 
-  if (assetQuery.isLoading) {
+  if (!asset && assetQuery.isLoading && !connection.offline) {
     return (
       <Screen>
         <PageHeader title="Đang tải tài sản" onBack={onBack} />
-        <Card><Text style={styles.muted}>Đang truy vấn production…</Text></Card>
+        <Card><Text style={styles.muted}>Đang tải hồ sơ công khai…</Text></Card>
       </Screen>
     );
   }
 
-  if (assetQuery.error || !asset) {
+  if (!asset) {
     return (
       <Screen>
-        <PageHeader title="Không tìm thấy tài sản" onBack={onBack} />
-        <ErrorNotice message={errorMessage(assetQuery.error)} onRetry={() => assetQuery.refetch()} />
+        <PageHeader title="Hồ sơ tài sản" subtitle={code} onBack={onBack} />
+        {connection.offline || !assetQuery.error
+          ? <PublicDataNotice label="Hồ sơ tài sản" {...cached} offline={connection.offline}
+              loading={false} onRefresh={() => void assetQuery.refetch()} />
+          : <ErrorNotice message={errorMessage(assetQuery.error)} onRetry={() => assetQuery.refetch()} />}
       </Screen>
     );
   }
@@ -63,9 +70,11 @@ export function AssetDetailScreen({ code, location, navigate, onBack }: AssetDet
         title={asset.name}
         subtitle={asset.location?.address || 'Chưa có địa chỉ công khai'}
         onBack={onBack}
-        right={<Chip label={status.label} color={status.color} bg={status.bg} />}
+        titleLines={0}
       />
 
+      <PublicDataNotice label="Hồ sơ tài sản" {...cached} offline={connection.offline}
+        loading={assetQuery.isLoading} onRefresh={() => void assetQuery.refetch()} />
       <Card tone="cyan" style={styles.hero}>
         <View style={styles.heroTop}>
           <View style={styles.heroIcon}>
@@ -84,7 +93,7 @@ export function AssetDetailScreen({ code, location, navigate, onBack }: AssetDet
         </View>
         <Divider />
         <View style={styles.infoGrid}>
-          <Info label="Trạng thái" value={status.label} color={status.color} />
+          <Info label={cached.stale ? "Trạng thái đã lưu" : "Trạng thái"} value={status.label} color={status.color} />
           <Info label="Loại" value={categoryLabel(asset.feature_type || asset.category)} />
           <Info label="Khu vực" value={asset.location?.district || asset.location?.ward || '—'} />
           <Info label="Toạ độ" value={coords ? `${coords.latitude.toFixed(5)}, ${coords.longitude.toFixed(5)}` : '—'} />
@@ -107,7 +116,9 @@ export function AssetDetailScreen({ code, location, navigate, onBack }: AssetDet
 
       <SectionHeader title="Bảo trì" icon="construct" />
       <Card>
-        {maintenanceQuery.isLoading ? (
+        {cached.stale || maintenanceQuery.isError ? (
+          <Text style={styles.muted}>Chưa xác minh được lịch sử bảo trì.</Text>
+        ) : maintenanceQuery.isLoading ? (
           <Text style={styles.muted}>Đang tải lịch sử bảo trì…</Text>
         ) : maintenanceQuery.data ? (
           <>

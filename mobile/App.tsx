@@ -3,12 +3,12 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
-  AppState,
   BackHandler,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import * as Linking from 'expo-linking';
 import * as Notifications from 'expo-notifications';
@@ -17,6 +17,8 @@ import { AuthProvider, useAuth } from './src/store/auth';
 import { parseDeepLink, type AppRoute, type AppRouteName } from './src/lib/deepLink';
 import { colors } from './src/lib/format';
 import { defaultSettings, loadSettings, saveSettings, type AppSettings } from './src/lib/storage';
+import { useConnection } from './src/hooks/useConnection';
+import { useCachedCatalog } from './src/hooks/useCachedAssets';
 import { useLocation } from './src/hooks/useLocation';
 import {
   useCityWidgetSync,
@@ -37,6 +39,7 @@ import { SettingsScreen } from './src/screens/SettingsScreen';
 import { AssetDetailScreen } from './src/screens/AssetDetailScreen';
 import { IncidentDetailScreen } from './src/screens/IncidentDetailScreen';
 import { WidgetHelpScreen } from './src/screens/WidgetHelpScreen';
+import { PublicDataNotice } from './src/components/PublicDataNotice';
 import { TabBar } from './src/components/TabBar';
 
 Notifications.setNotificationHandler({
@@ -53,20 +56,24 @@ const queryClient = new QueryClient({
     queries: {
       retry: 1,
       staleTime: 30_000,
-      refetchOnWindowFocus: false,
+      refetchOnWindowFocus: 'always',
+      refetchOnReconnect: 'always',
     },
   },
 });
 
-const tabRoutes: AppRouteName[] = ['home', 'map', 'scan', 'alerts', 'account'];
+const startTab = 'map';
+const tabRoutes: AppRouteName[] = [startTab, 'home', 'scan', 'alerts', 'account'];
 
 export default function App() {
   return (
     <QueryClientProvider client={queryClient}>
-      <AuthProvider>
-        <StatusBar style="dark" />
-        <AppShell />
-      </AuthProvider>
+      <SafeAreaProvider>
+        <AuthProvider>
+          <StatusBar style="dark" />
+          <AppShell />
+        </AuthProvider>
+      </SafeAreaProvider>
     </QueryClientProvider>
   );
 }
@@ -76,12 +83,13 @@ function AppShell() {
   const queryClientInstance = useQueryClient();
   const [settings, setSettings] = useState<AppSettings>(defaultSettings);
   const [settingsLoading, setSettingsLoading] = useState(true);
-  const [tab, setTab] = useState<AppRouteName>('home');
-  const [stack, setStack] = useState<AppRoute[]>([{ name: 'home' }]);
-  const [lastSync, setLastSync] = useState<number | null>(null);
+  const [tab, setTab] = useState<AppRouteName>(startTab);
+  const [stack, setStack] = useState<AppRoute[]>([{ name: startTab }]);
+  const connection = useConnection();
 
   const productQuery = useProductInfo();
   const assetsQuery = usePublicAssets();
+  const catalog = useCachedCatalog(assetsQuery, connection);
   const incidentsQuery = usePublicIncidents();
   const mapConfigQuery = useQuery({
     queryKey: ['city', 'map-config'],
@@ -102,30 +110,25 @@ function AppShell() {
     saveSettings(next).catch(() => undefined);
   }, []);
 
-  const nearby = useNearbyAssets(assetsQuery.data, locationState.location, 5_000);
-  const online = productQuery.isSuccess;
+  const nearby = useNearbyAssets(catalog.data, locationState.location, 5_000);
+  const online = !catalog.stale;
 
   useCityWidgetSync(
     locationState.location,
     assetsQuery.data,
     online,
   );
-  useCityNotifications(incidentsQuery.data, locationState.location, settings);
+  const incidents = !connection.offline && !incidentsQuery.isError && incidentsQuery.dataUpdatedAt >= connection.verifiedAfter
+    ? incidentsQuery.data : undefined;
+  useCityNotifications(incidents, locationState.location, settings);
 
   const refreshAll = useCallback(() => {
-    productQuery.refetch().catch(() => undefined);
-    assetsQuery.refetch().catch(() => undefined);
-    incidentsQuery.refetch().catch(() => undefined);
-    locationState.refresh(false).catch(() => undefined);
-    setLastSync(Date.now());
-  }, [productQuery, assetsQuery, incidentsQuery, locationState]);
-
-  useEffect(() => {
-    const subscription = AppState.addEventListener('change', (state) => {
-      if (state === 'active') refreshAll();
-    });
-    return () => subscription.remove();
-  }, [refreshAll]);
+    void queryClientInstance.refetchQueries({
+      queryKey: ['city'],
+      type: 'active',
+      predicate: (query) => !['alerts', 'notifications'].includes(String(query.queryKey[1])),
+    }, { cancelRefetch: false });
+  }, [queryClientInstance]);
 
   const navigate = useCallback((route: AppRoute) => {
     setStack((current) => [...current, route]);
@@ -139,9 +142,9 @@ function AppShell() {
   const goBack = useCallback(() => {
     setStack((current) => {
       if (current.length > 1) return current.slice(0, -1);
-      if (tab !== 'home') {
-        setTab('home');
-        return [{ name: 'home' }];
+      if (tab !== startTab) {
+        setTab(startTab);
+        return [{ name: startTab }];
       }
       return current;
     });
@@ -169,9 +172,9 @@ function AppShell() {
         setStack((current) => current.slice(0, -1));
         return true;
       }
-      if (tab !== 'home') {
-        setTab('home');
-        setStack([{ name: 'home' }]);
+      if (tab !== startTab) {
+        setTab(startTab);
+        setStack([{ name: startTab }]);
         return true;
       }
       return false;
@@ -179,7 +182,7 @@ function AppShell() {
     return () => subscription.remove();
   }, [stack.length, tab]);
 
-  const current: AppRoute = stack[stack.length - 1] ?? { name: 'home' };
+  const current: AppRoute = stack[stack.length - 1] ?? { name: startTab };
 
   if (authLoading || settingsLoading) {
     return (
@@ -199,8 +202,9 @@ function AppShell() {
             location={locationState.location}
             locationState={locationState.state}
             nearby={nearby}
-            assets={assetsQuery.data ?? []}
-            incidents={incidentsQuery.data ?? []}
+            assets={catalog.data ?? []}
+            incidents={incidents ?? []}
+            hasCatalog={catalog.data !== undefined}
             online={online}
             productVersion={productQuery.data?.version}
             refreshing={assetsQuery.isFetching || incidentsQuery.isFetching}
@@ -213,11 +217,14 @@ function AppShell() {
         return (
           <MapScreen
             location={locationState.location}
-            assets={assetsQuery.data ?? []}
-            incidents={incidentsQuery.data ?? []}
+            assets={catalog.data ?? []}
+            incidents={incidents ?? []}
             nearby={nearby}
             mapConfig={mapConfigQuery.data}
-            mapConfigLoading={mapConfigQuery.isLoading}
+            offline={connection.offline}
+            hasCatalog={catalog.data !== undefined}
+            loading={assetsQuery.isLoading}
+            stale={catalog.stale}
             navigate={navigate}
           />
         );
@@ -226,6 +233,8 @@ function AppShell() {
       case 'report':
         return (
           <ReportScreen
+            key={current.params?.assetCode ?? 'general'}
+            connection={connection}
             location={locationState.location}
             navigate={navigate}
             onBack={goBack}
@@ -235,8 +244,8 @@ function AppShell() {
       case 'alerts':
         return (
           <AlertsScreen
-            incidents={incidentsQuery.data ?? []}
-            incidentsError={incidentsQuery.error ? 'Không tải được danh sách sự cố công khai.' : null}
+            incidents={incidents ?? []}
+            incidentsError={connection.offline ? 'Cần kết nối để xem sự cố công khai.' : incidentsQuery.error ? 'Không tải được danh sách sự cố công khai.' : null}
             onRetry={refreshAll}
             navigate={navigate}
             onAccount={() => goTab('account')}
@@ -271,6 +280,7 @@ function AppShell() {
       case 'asset':
         return (
           <AssetDetailScreen
+            connection={connection}
             code={current.params?.code || ''}
             location={locationState.location}
             navigate={navigate}
@@ -290,7 +300,7 @@ function AppShell() {
         return (
           <WidgetHelpScreen
             location={locationState.location}
-            assets={assetsQuery.data ?? []}
+            assets={catalog.data ?? []}
             nearby={nearby}
             onBack={goBack}
           />
@@ -301,17 +311,14 @@ function AppShell() {
   })();
 
   return (
-    <View style={styles.root}>
+    <SafeAreaView style={styles.root}>
+      {['map', 'home', 'widget-help'].includes(current.name) ? (
+        <PublicDataNotice label="Tài sản" {...catalog} offline={connection.offline}
+          loading={assetsQuery.isLoading} onRefresh={refreshAll} />
+      ) : null}
       <View style={styles.content}>{content}</View>
       {tabVisible ? <TabBar active={tab} onNavigate={goTab} /> : null}
-      {lastSync ? (
-        <View style={styles.syncBadge} pointerEvents="none">
-          <Text style={styles.syncText}>
-            Đồng bộ {new Date(lastSync).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}
-          </Text>
-        </View>
-      ) : null}
-    </View>
+    </SafeAreaView>
   );
 }
 
@@ -326,16 +333,4 @@ const styles = StyleSheet.create({
     gap: 14,
   },
   loadingText: { color: colors.text, fontSize: 18, fontWeight: '800', letterSpacing: 0.5 },
-  syncBadge: {
-    position: 'absolute',
-    top: 8,
-    alignSelf: 'center',
-    backgroundColor: 'rgba(255,255,255,0.92)',
-    borderRadius: 999,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  syncText: { color: colors.textDim, fontSize: 8, fontWeight: '600' },
 });

@@ -12,8 +12,8 @@ const tabs: Array<{
   icon: keyof typeof Ionicons.glyphMap;
   activeIcon: keyof typeof Ionicons.glyphMap;
 }> = [
-  { route: 'home', label: 'Tổng quan', icon: 'grid-outline', activeIcon: 'grid' },
   { route: 'map', label: 'Bản đồ', icon: 'map-outline', activeIcon: 'map' },
+  { route: 'home', label: 'Tổng quan', icon: 'grid-outline', activeIcon: 'grid' },
   { route: 'scan', label: 'Quét', icon: 'scan-outline', activeIcon: 'scan' },
   { route: 'alerts', label: 'Sự cố', icon: 'notifications-outline', activeIcon: 'notifications' },
   { route: 'account', label: 'Tài khoản', icon: 'person-outline', activeIcon: 'person' },
@@ -37,6 +37,8 @@ export function TabBar({
               <Pressable
                 key={tab.route}
                 onPress={() => onNavigate(tab.route)}
+                accessibilityRole="tab"
+                accessibilityState={{ selected }}
                 accessibilityLabel="Quét mã QR hoặc NFC"
                 style={styles.centerWrap}
               >
@@ -51,6 +53,8 @@ export function TabBar({
             <Pressable
               key={tab.route}
               onPress={() => onNavigate(tab.route)}
+              accessibilityRole="tab"
+              accessibilityState={{ selected }}
               accessibilityLabel={tab.label}
               style={styles.tab}
             >
@@ -71,10 +75,6 @@ export function TabBar({
 
 const styles = StyleSheet.create({
   wrapper: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
     paddingHorizontal: 10,
     paddingBottom: 10,
   },
@@ -94,7 +94,7 @@ const styles = StyleSheet.create({
     elevation: 8,
   },
   tab: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 3, height: 56 },
-  label: { color: colors.textDim, fontSize: 9, fontWeight: '600' },
+  label: { color: colors.textDim, fontSize: 10, fontWeight: '600' },
   labelActive: { color: colors.accent },
   indicator: {
     position: 'absolute',
@@ -121,5 +121,5 @@ const styles = StyleSheet.create({
     elevation: 8,
   },
   centerButtonActive: { backgroundColor: colors.primaryDark },
-  centerLabel: { color: colors.textDim, fontSize: 9, fontWeight: '700', marginTop: -1 },
+  centerLabel: { color: colors.textDim, fontSize: 10, fontWeight: '700', marginTop: -1 },
 });

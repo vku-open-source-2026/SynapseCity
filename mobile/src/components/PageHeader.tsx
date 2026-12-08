@@ -11,12 +11,14 @@ export function PageHeader({
   onBack,
   right,
   eyebrow,
+  titleLines = 2,
 }: {
   title: string;
   subtitle?: string;
   onBack?: () => void;
   right?: React.ReactNode;
   eyebrow?: string;
+  titleLines?: number;
 }) {
   return (
     <View style={styles.wrap}>
@@ -37,7 +39,7 @@ export function PageHeader({
         ) : null}
         <View style={styles.textWrap}>
           {eyebrow ? <Text style={styles.eyebrow}>{eyebrow}</Text> : null}
-          <Text style={styles.title} numberOfLines={1}>{title}</Text>
+          <Text style={styles.title} numberOfLines={titleLines}>{title}</Text>
           {subtitle ? <Text style={styles.subtitle} numberOfLines={2}>{subtitle}</Text> : null}
         </View>
         {right}

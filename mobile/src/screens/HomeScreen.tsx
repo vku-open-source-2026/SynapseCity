@@ -21,6 +21,7 @@ interface HomeScreenProps {
   assets: PublicAsset[];
   incidents: PublicIncident[];
   online: boolean;
+  hasCatalog: boolean;
   productVersion?: string;
   refreshing: boolean;
   onRefresh: () => void;
@@ -35,6 +36,7 @@ export function HomeScreen({
   assets,
   incidents,
   online,
+  hasCatalog,
   productVersion,
   refreshing,
   onRefresh,
@@ -72,7 +74,7 @@ export function HomeScreen({
       >
         <View style={styles.heroText}>
           <Text style={styles.heroKicker}>RADAR 5 KM</Text>
-          <Text style={styles.heroCount}>{nearby.length}</Text>
+          <Text style={styles.heroCount}>{hasCatalog ? nearby.length : '—'}</Text>
           <Text style={styles.heroLabel}>tài sản hạ tầng trong vùng</Text>
           {nearest ? (
             <Pressable
@@ -89,7 +91,7 @@ export function HomeScreen({
               <Ionicons name="chevron-forward" size={16} color={colors.textDim} />
             </Pressable>
           ) : (
-            <Text style={styles.heroEmpty}>Chưa thấy tài sản công khai trong bán kính 5 km.</Text>
+            <Text style={styles.heroEmpty}>{hasCatalog ? 'Chưa thấy tài sản công khai trong bán kính 5 km.' : 'Chưa tải được danh sách tài sản.'}</Text>
           )}
         </View>
         <View style={styles.radarWrap}>

@@ -3,10 +3,8 @@
 import React from 'react';
 import {
   ActivityIndicator,
-  Platform,
   Pressable,
   ScrollView,
-  StatusBar,
   StyleSheet,
   Text,
   TextInput,
@@ -17,8 +15,6 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { colors } from '../lib/format';
-
-export const topInset = Platform.OS === 'android' ? (StatusBar.currentHeight ?? 24) + 8 : 52;
 
 export function Screen({
   children,
@@ -40,6 +36,7 @@ export function Screen({
       style={styles.screen}
       contentContainerStyle={styles.scrollContent}
       keyboardShouldPersistTaps="handled"
+      keyboardDismissMode="on-drag"
       showsVerticalScrollIndicator={false}
       refreshControl={refreshControl}
     >
@@ -123,7 +120,9 @@ export function Chip({
   return (
     <Pressable
       onPress={onPress}
-      style={[styles.chip, { backgroundColor: active ? colors.cyanSoft : bg }]}
+      accessibilityRole="button"
+      accessibilityState={{ selected: active }}
+      style={[styles.chip, styles.touchChip, { backgroundColor: active ? colors.cyanSoft : bg }]}
     >
       {content}
     </Pressable>
@@ -155,6 +154,8 @@ export function PrimaryButton({
     <Pressable
       onPress={onPress}
       disabled={disabled || loading}
+      accessibilityRole="button"
+      accessibilityState={{ disabled: Boolean(disabled || loading), busy: Boolean(loading) }}
       style={({ pressed }) => [
         styles.button,
         { backgroundColor: palette.bg, opacity: disabled ? 0.45 : pressed ? 0.85 : 1 },
@@ -282,8 +283,8 @@ export function Divider() {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.bg },
-  scrollContent: { paddingBottom: 120 },
-  screenContent: { paddingTop: topInset, paddingHorizontal: 18, gap: 16 },
+  scrollContent: { paddingBottom: 24 },
+  screenContent: { paddingTop: 10, paddingHorizontal: 18, gap: 16 },
   card: {
     backgroundColor: colors.card,
     borderRadius: 12,
@@ -317,6 +318,7 @@ const styles = StyleSheet.create({
     paddingVertical: 5,
     alignSelf: 'flex-start',
   },
+  touchChip: { minHeight: 44, justifyContent: 'center' },
   chipText: { fontSize: 10, fontWeight: '700', letterSpacing: 0.6, textTransform: 'uppercase' },
   button: {
     minHeight: 48,
@@ -327,7 +329,7 @@ const styles = StyleSheet.create({
     gap: 8,
     paddingHorizontal: 18,
   },
-  buttonText: { fontSize: 14, fontWeight: '800', letterSpacing: 0.1 },
+  buttonText: { flexShrink: 1, textAlign: 'center', fontSize: 14, fontWeight: '800', letterSpacing: 0.1 },
   iconButton: {
     width: 42,
     height: 42,
