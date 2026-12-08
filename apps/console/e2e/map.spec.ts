@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 VKU.VIC
 import { describe, test, expect, beforeEach } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { publishedAsset } from './fixtures/publicMap';
 import { navigateTo, signOut } from './helpers';
 
 describe('Public Map Page', () => {
   beforeEach(async () => {
-        signOut();
+    signOut();
     await navigateTo('/map');
     // Wait for map to load
     await waitFor(() => {
@@ -15,21 +16,15 @@ describe('Public Map Page', () => {
   });
 
   test('should display map component', async () => {
-    // Check if map container exists
-    await waitFor(() => {
-      const mapContainer = document.querySelector('.leaflet-container') ||
-                           document.querySelector('[class*="map"]');
-      expect(mapContainer).toBeTruthy();
-    });
+    expect(document.querySelector('.leaflet-container .leaflet-tile-pane')).toBeTruthy();
   });
 
-  test('should display asset table', async () => {
-    // Look for asset table or list
-    const assetTable = screen.queryByText(/system assets|assets|asset layers|data layers|lớp dữ liệu|chưa có lớp tài sản/i) ||
-                       document.querySelector('table');
-    await waitFor(() => {
-      expect(assetTable).toBeTruthy();
+  test('should display the published asset layer', async () => {
+    fireEvent.click(screen.getByTitle(/Filter asset layers|Lọc lớp tài sản/));
+    const assetLayer = await screen.findByRole('button', {
+      name: /(?:Power Substation|Trạm Điện) 1 (?:asset|tài sản)/i,
     });
+    expect(assetLayer).toBeTruthy();
   });
 
   test('should not expose authenticated geosearch controls to anonymous visitors', async () => {
@@ -50,20 +45,14 @@ describe('Public Map Page', () => {
   });
 
   test('should select asset from map', async () => {
-    // Wait for markers to load
-    await waitFor(() => {}, { timeout: 3000 });
+    const marker = await waitFor(() => {
+      const markers = document.querySelectorAll('.leaflet-marker-icon');
+      expect(markers).toHaveLength(1);
+      return markers[0];
+    });
 
-    // Try to click on a marker (if any exist)
-    const markers = document.querySelectorAll('.leaflet-marker-icon');
-
-    if (markers.length > 0) {
-      const firstMarker = markers[0] as HTMLElement;
-      firstMarker.click();
-
-      // Check if asset details panel appears
-      await waitFor(() => {}, { timeout: 500 });
-      // Details may appear in a panel or popup
-    }
+    fireEvent.click(marker);
+    expect(await screen.findByRole('heading', { name: publishedAsset.name })).toBeTruthy();
   });
 
 });

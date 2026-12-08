@@ -5,11 +5,12 @@ import { playwright } from '@vitest/browser-playwright'
 import react from '@vitejs/plugin-react'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { publicMapFixture } from './e2e/fixtures/publicMap'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), publicMapFixture()],
   resolve: {
     alias: {
       '@': resolve(__dirname, './src'),
