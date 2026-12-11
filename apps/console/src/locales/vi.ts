@@ -352,6 +352,10 @@ export const vi = {
         submitting: "Đang gửi…",
         uploadingPhotos: "Đang tải ảnh…",
         errors: {
+            titleTooLong: "Tiêu đề tối đa 140 ký tự.",
+            descriptionTooLong: "Mô tả tối đa 2000 ký tự.",
+            addressTooLong: "Địa chỉ tối đa 500 ký tự.",
+            invalidCoordinates: "Tọa độ không hợp lệ.",
             title: "Vui lòng nhập tiêu đề",
             description: "Vui lòng mô tả sự cố",
             address: "Vui lòng cho biết vị trí",

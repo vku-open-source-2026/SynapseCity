@@ -205,9 +205,11 @@ function LocationPickerMap({
 
 const PublicIncidentReport: React.FC<{ asset?: PublicAssetInfo }> = ({ asset }) => {
   const navigate = useNavigate()
-  const { m, lang } = useI18n()
-  const vi = lang === 'vi'
+  const { m } = useI18n()
   const r = m.report
+  type ReportError = keyof typeof r.errors
+  type ReportErrors = Partial<Record<"title" | "description" | "address" | "captcha" | "photos", ReportError>>
+    & { submit?: { kind: "fallback" } | { kind: "detail"; text: string } }
 
   const [category, setCategory] = useState<IncidentCategory>("malfunction")
   const [severity, setSeverity] = useState<IncidentSeverity>("medium")
@@ -218,15 +220,15 @@ const PublicIncidentReport: React.FC<{ asset?: PublicAssetInfo }> = ({ asset }) 
   const [lng, setLng] = useState(asset?.location.coordinates?.longitude.toString() ?? "")
   const [showCoords, setShowCoords] = useState(false)
   const [locating, setLocating] = useState(false)
-  const [locationError, setLocationError] = useState("")
+  const [locationDenied, setLocationDenied] = useState(false)
   const [photos, setPhotos] = useState<Array<{ file: File; url: string }>>([])
   const [contactName, setContactName] = useState("")
   const [contactPhone, setContactPhone] = useState("")
-  const [errors, setErrors] = useState<Record<string, string>>({})
+  const [errors, setErrors] = useState<ReportErrors>({})
   const [uploading, setUploading] = useState(false)
   const [turnstileToken, setTurnstileToken] = useState("")
   const [lookupReference, setLookupReference] = useState("")
-  const [lookupError, setLookupError] = useState("")
+  const [lookupError, setLookupError] = useState<"lookupEmpty" | "lookupNotFound">()
   const fileInput = useRef<HTMLInputElement>(null)
   const photosRef = useRef(photos)
 
@@ -248,41 +250,41 @@ const PublicIncidentReport: React.FC<{ asset?: PublicAssetInfo }> = ({ asset }) 
     },
     onError: (error: unknown) => {
       const detail = isAxiosError<PublicIncidentErrorResponse>(error) ? error.response?.data?.detail : undefined
-      setErrors({ submit: detail || r.errors.submit })
+      setErrors({ submit: detail ? { kind: "detail", text: detail } : { kind: "fallback" } })
     },
   })
 
   const lookupMutation = useMutation({
     mutationFn: (reference: string) => publicApi.lookupPublicIncident(reference),
     onSuccess: (incident) => {
-      setLookupError("")
+      setLookupError(undefined)
       navigate({
         to: "/public/incidents/$incidentId",
         params: { incidentId: incident.incident_number || incident.id },
       })
     },
-    onError: () => setLookupError(r.lookupNotFound),
+    onError: () => setLookupError("lookupNotFound"),
   })
 
   const handleLookupSubmit = (e: React.FormEvent) => {
     e.preventDefault()
     const reference = lookupReference.trim()
     if (!reference) {
-      setLookupError(r.lookupEmpty)
+      setLookupError("lookupEmpty")
       return
     }
-    setLookupError("")
+    setLookupError(undefined)
     lookupMutation.mutate(reference)
   }
 
   const locateMe = () => {
     if (!navigator.geolocation) {
-      setLocationError(r.locationDenied)
+      setLocationDenied(true)
       setShowCoords(true)
       return
     }
     setLocating(true)
-    setLocationError("")
+    setLocationDenied(false)
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         setLat(pos.coords.latitude.toFixed(6))
@@ -291,7 +293,7 @@ const PublicIncidentReport: React.FC<{ asset?: PublicAssetInfo }> = ({ asset }) 
       },
       () => {
         setLocating(false)
-        setLocationError(r.locationDenied)
+        setLocationDenied(true)
         setShowCoords(true)
       },
       { enableHighAccuracy: true, timeout: 10000 },
@@ -316,19 +318,19 @@ const PublicIncidentReport: React.FC<{ asset?: PublicAssetInfo }> = ({ asset }) 
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    const next: Record<string, string> = {}
-    if (!title.trim()) next.title = r.errors.title
-    else if (title.trim().length > 140) next.title = vi ? 'Tiêu đề tối đa 140 ký tự.' : 'Title must be at most 140 characters.'
-    if (!description.trim()) next.description = r.errors.description
-    else if (description.trim().length > 2000) next.description = vi ? 'Mô tả tối đa 2000 ký tự.' : 'Description must be at most 2000 characters.'
-    if (!address.trim()) next.address = r.errors.address
-    else if (address.trim().length > 500) next.address = vi ? 'Địa chỉ tối đa 500 ký tự.' : 'Address must be at most 500 characters.'
-    if (TURNSTILE_SITE_KEY && !turnstileToken) next.captcha = r.errors.captcha
+    const next: ReportErrors = {}
+    if (!title.trim()) next.title = "title"
+    else if (title.trim().length > 140) next.title = "titleTooLong"
+    if (!description.trim()) next.description = "description"
+    else if (description.trim().length > 2000) next.description = "descriptionTooLong"
+    if (!address.trim()) next.address = "address"
+    else if (address.trim().length > 500) next.address = "addressTooLong"
+    if (TURNSTILE_SITE_KEY && !turnstileToken) next.captcha = "captcha"
     const latitude = parseFloat(lat)
     const longitude = parseFloat(lng)
     const hasCoords = Number.isFinite(latitude) && Number.isFinite(longitude)
     if ((lat !== "" || lng !== "") && (!hasCoords || Math.abs(latitude) > 90 || Math.abs(longitude) > 180)) {
-      next.address = vi ? 'Tọa độ không hợp lệ.' : 'Invalid coordinates.'
+      next.address = "invalidCoordinates"
     }
     setErrors(next)
     if (Object.keys(next).length) return
@@ -369,7 +371,7 @@ const PublicIncidentReport: React.FC<{ asset?: PublicAssetInfo }> = ({ asset }) 
           draft,
         })
       } catch {
-        setErrors({ submit: r.errors.submit })
+        setErrors({ submit: { kind: "fallback" } })
         return
       } finally {
         setUploading(false)
@@ -435,12 +437,12 @@ const PublicIncidentReport: React.FC<{ asset?: PublicAssetInfo }> = ({ asset }) 
             <div>
               <label htmlFor="report-title" className={label}>{r.titleLabel}</label>
               <input id="report-title" className={field} value={title} onChange={(e) => setTitle(e.target.value)} placeholder={r.titlePlaceholder} maxLength={140} />
-              <FieldError>{errors.title}</FieldError>
+              <FieldError>{errors.title && r.errors[errors.title]}</FieldError>
             </div>
             <div>
               <label htmlFor="report-detail" className={label}>{r.detailLabel}</label>
               <textarea id="report-detail" className={`${field} min-h-32`} value={description} onChange={(e) => setDescription(e.target.value)} placeholder={r.detailPlaceholder} rows={5} maxLength={2000} />
-              <FieldError>{errors.description}</FieldError>
+              <FieldError>{errors.description && r.errors[errors.description]}</FieldError>
             </div>
           </Section>
 
@@ -476,7 +478,7 @@ const PublicIncidentReport: React.FC<{ asset?: PublicAssetInfo }> = ({ asset }) 
                 <MapPin className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
                 <input id="report-address" className={`${field} pl-10`} value={address} onChange={(e) => setAddress(e.target.value)} placeholder={r.addressPlaceholder} maxLength={500} />
               </div>
-              <FieldError>{errors.address}</FieldError>
+              <FieldError>{errors.address && r.errors[errors.address]}</FieldError>
             </div>
             <div className="flex flex-wrap items-center gap-3">
               <button
@@ -506,11 +508,11 @@ const PublicIncidentReport: React.FC<{ asset?: PublicAssetInfo }> = ({ asset }) 
                 onPick={(nextLat, nextLng) => {
                   setLat(nextLat)
                   setLng(nextLng)
-                  setLocationError("")
+                  setLocationDenied(false)
                 }}
               />
             </div>
-            {locationError && <p className="text-sm text-amber-700 dark:text-amber-400">{locationError}</p>}
+            {locationDenied && <p className="text-sm text-amber-700 dark:text-amber-400">{r.locationDenied}</p>}
             {showCoords && (
               <div className="grid grid-cols-2 gap-4">
                 <div>
@@ -553,7 +555,7 @@ const PublicIncidentReport: React.FC<{ asset?: PublicAssetInfo }> = ({ asset }) 
               )}
               <input ref={fileInput} type="file" accept="image/*" capture="environment" multiple className="hidden" onChange={(e) => addPhotos(e.target.files)} />
             </div>
-            <FieldError>{errors.photos}</FieldError>
+            <FieldError>{errors.photos && r.errors[errors.photos]}</FieldError>
           </Section>
 
           <Section step={5} title={r.contactTitle}>
@@ -580,18 +582,18 @@ const PublicIncidentReport: React.FC<{ asset?: PublicAssetInfo }> = ({ asset }) 
                 siteKey={TURNSTILE_SITE_KEY}
                 onVerify={(token) => setTurnstileToken(token)}
                 onExpire={() => setTurnstileToken("")}
-                onError={() => setErrors({ captcha: r.errors.captchaFailed })}
+                onError={() => setErrors({ captcha: "captchaFailed" })}
                 theme="auto"
                 className="mt-2"
               />
-              <FieldError>{errors.captcha}</FieldError>
+              <FieldError>{errors.captcha && r.errors[errors.captcha]}</FieldError>
             </div>
           )}
 
           <div>
             {errors.submit && (
               <p className="mb-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">
-                {errors.submit}
+                {errors.submit.kind === "detail" ? errors.submit.text : r.errors.submit}
               </p>
             )}
             <button
@@ -625,7 +627,7 @@ const PublicIncidentReport: React.FC<{ asset?: PublicAssetInfo }> = ({ asset }) 
               onPick={(nextLat, nextLng) => {
                 setLat(nextLat)
                 setLng(nextLng)
-                setLocationError("")
+                setLocationDenied(false)
               }}
             />
           </div>
@@ -645,7 +647,7 @@ const PublicIncidentReport: React.FC<{ asset?: PublicAssetInfo }> = ({ asset }) 
                 {lookupMutation.isPending ? r.lookupLoading : r.lookupButton}
               </button>
             </form>
-            <FieldError>{lookupError}</FieldError>
+            <FieldError>{lookupError && r[lookupError]}</FieldError>
           </div>
 
           <div className={card}>

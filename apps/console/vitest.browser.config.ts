@@ -31,6 +31,7 @@ export default defineConfig({
       'e2e/geospatial.spec.ts',
       'e2e/map.spec.ts',
       'e2e/navigation.spec.ts',
+      'e2e/public-report-language.spec.ts',
     ],
     browser: {
       enabled: true,

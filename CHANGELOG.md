@@ -86,6 +86,7 @@ Keep a Changelog format and version tags use Semantic Versioning.
   checkpoint. SOS-owned collections are explicitly skipped.
 
 ### Fixed
+- Public report form errors follow the current Vietnamese or English selection without another submission.
 
 - Incident/asset publication is now per record: `public_visible:false` and
   anonymous citizen reports are written with `publish:false`, and the asset

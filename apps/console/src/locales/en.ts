@@ -354,6 +354,10 @@ export const en: Messages = {
         submitting: "Sending…",
         uploadingPhotos: "Uploading photos…",
         errors: {
+            titleTooLong: "Title must be at most 140 characters.",
+            descriptionTooLong: "Description must be at most 2000 characters.",
+            addressTooLong: "Address must be at most 500 characters.",
+            invalidCoordinates: "Invalid coordinates.",
             title: "Please enter a title",
             description: "Please describe the problem",
             address: "Please tell us where it is",
