@@ -5,6 +5,7 @@ import { Link, createFileRoute } from '@tanstack/react-router';
 import { useState, useEffect } from 'react';
 import { publicApi } from '../../api/public';
 import type { Incident } from '../../types/incident';
+import { resolvePublicScreening } from '../../lib/publicIncidentScreening';
 import Header from '../../components/Header';
 import Footer from '../../components/Footer';
 import { IncidentWorkflowInfo } from '../../components/incidents/IncidentWorkflowInfo';
@@ -273,7 +274,7 @@ function IncidentStatusPage() {
     const sev = severityMeta(incident.severity);
     const code = incident.incident_number || incident.incident_code || incident.id.substring(0, 8);
     const terminalStatus = ['closed', 'resolved', 'verified', 'rejected', 'cancelled', 'merged'].includes(String(incident.status || '').toLowerCase());
-    const aiStatus = String(incident.ai_verification_status || 'pending').toLowerCase();
+    const aiStatus = resolvePublicScreening(incident.status, incident.ai_verification_status, stage.stageKey);
     const confidencePct =
         typeof incident.ai_confidence_score === 'number'
             ? Math.round(incident.ai_confidence_score * 100)
@@ -427,7 +428,7 @@ function IncidentStatusPage() {
                 {/* SynapseFlow + Decision Engine Screening Banner */}
                 <section
                     className={`rounded-2xl border p-5 shadow-sm ${
-                        terminalStatus
+                        terminalStatus || aiStatus === 'unavailable'
                             ? 'border-slate-200 bg-slate-50/80 dark:border-slate-800 dark:bg-slate-900/40'
                             : aiStatus === 'suggested_reject'
                             ? 'border-rose-200 bg-rose-50/80 dark:border-rose-900 dark:bg-rose-950/30'
@@ -441,7 +442,7 @@ function IncidentStatusPage() {
                             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/80 shadow-xs dark:bg-slate-900">
                                 <Sparkles
                                     className={`h-5 w-5 ${
-                                        terminalStatus
+                                        terminalStatus || aiStatus === 'unavailable'
                                             ? 'text-slate-500'
                                             : aiStatus === 'suggested_reject'
                                             ? 'text-rose-600'
@@ -454,8 +455,8 @@ function IncidentStatusPage() {
                             <div>
                                 <div className="flex flex-wrap items-center gap-2">
                                     <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-                                        {terminalStatus
-                                            ? 'Không có dữ liệu sàng lọc cho báo cáo cũ'
+                                        {aiStatus === 'unavailable'
+                                            ? 'Không có dữ liệu sàng lọc'
                                             : aiStatus === 'suggested_approve'
                                             ? 'Synapse Decision Engine: Đề xuất Duyệt (Hợp lệ)'
                                             : aiStatus === 'suggested_reject'
@@ -466,7 +467,7 @@ function IncidentStatusPage() {
                                                   ? 'Đã bị từ chối'
                                                   : 'Chờ SynapseFlow Cron + Synapse Decision Engine kiểm tra'}
                                     </h2>
-                                    {!terminalStatus && confidencePct !== null && (
+                                    {!terminalStatus && aiStatus !== 'unavailable' && confidencePct !== null && (
                                         <span className="rounded-full bg-white/90 px-2.5 py-0.5 font-mono text-xs font-semibold text-slate-700 dark:bg-slate-900 dark:text-slate-200">
                                             Tin cậy: {confidencePct}%
                                         </span>
@@ -474,7 +475,9 @@ function IncidentStatusPage() {
                                 </div>
                                 <p className="mt-1 text-xs leading-5 text-slate-600 dark:text-slate-300">
                                     {incident.ai_verification_reason ||
-                                        'Hệ thống SynapseFlow sẽ tự động quét ticket trong hàng đợi Chưa kiểm tra bằng Synapse Decision Engine để gợi ý duyệt hoặc loại bỏ spam trước khi cán bộ tiếp nhận.'}
+                                        (aiStatus === 'pending'
+                                            ? 'Hệ thống SynapseFlow sẽ tự động quét ticket trong hàng đợi Chưa kiểm tra bằng Synapse Decision Engine để gợi ý duyệt hoặc loại bỏ spam trước khi cán bộ tiếp nhận.'
+                                            : 'Không có ghi chú sàng lọc.')}
                                 </p>
                             </div>
                         </div>
@@ -595,7 +598,11 @@ function IncidentStatusPage() {
                                 </div>
                                 <div className="flex justify-between gap-2">
                                     <dt className="text-slate-500">AI sàng lọc</dt>
-                                    <dd className="font-medium">{formatDate(incident.ai_triaged_at)}</dd>
+                                    <dd className="font-medium">
+                                        {incident.ai_triaged_at || aiStatus === 'pending'
+                                            ? formatDate(incident.ai_triaged_at)
+                                            : 'Không có dữ liệu'}
+                                    </dd>
                                 </div>
                                 <div className="flex justify-between gap-2">
                                     <dt className="text-slate-500">Tiếp nhận</dt>

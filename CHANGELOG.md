@@ -5,6 +5,9 @@ Keep a Changelog format and version tags use Semantic Versioning.
 
 ## [Unreleased]
 
+### Fixed
+- Public incident lookup distinguishes missing legacy screening data from active AI screening, and retains recorded results and timestamps.
+
 ### Added
 - Contribution leaderboard organization filter: an accessible, responsive
   dropdown offers “Tất cả tổ chức” and the units present in API data, falls back
